@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#08060c"><meta name="description" content="Живая ASCII-анимация аниме-персонажа">
+<title>ASCII — Living Character</title>
+<style>
+:root{color-scheme:dark;--pink:#ff8fbd;--violet:#b69cff}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08060c;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#ui{position:fixed;inset:0;pointer-events:none;color:#f8edf5}
+.brand{position:absolute;top:calc(env(safe-area-inset-top) + 18px);left:20px;letter-spacing:.22em;font-size:11px;font-weight:700;color:#e8cddd;text-shadow:0 0 18px #ff8fbd55}
+.brand span{display:block;margin-top:5px;font-size:9px;letter-spacing:.16em;color:#9e879a;font-weight:500}
+.hint{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom) + 20px);transform:translateX(-50%);white-space:nowrap;font-size:11px;letter-spacing:.08em;color:#b9a7b8;background:#100c16a8;border:1px solid #ffffff14;border-radius:30px;padding:10px 15px;backdrop-filter:blur(12px)}
+.actions{position:absolute;right:17px;top:calc(env(safe-area-inset-top) + 16px);display:flex;gap:9px;pointer-events:auto}
+button{border:1px solid #ffffff20;background:#17111dcc;color:#f7eaf3;border-radius:50px;padding:10px 14px;font:600 11px inherit;letter-spacing:.04em;backdrop-filter:blur(14px);cursor:pointer}
+button:active{transform:scale(.96)}
+#panel{position:absolute;right:16px;top:65px;width:min(260px,calc(100vw - 32px));padding:15px;border:1px solid #ffffff1c;border-radius:18px;background:#100c17eF;backdrop-filter:blur(20px);pointer-events:auto;display:none;box-shadow:0 18px 60px #0009}
+#panel.open{display:block}.paneltitle{font-size:11px;letter-spacing:.16em;color:#e8bad1;margin-bottom:14px}
+.control{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#cbbacb;margin:12px 0 6px}
+input[type=range]{width:100%;accent-color:#ed8fbd}
+#panel .note{font-size:10px;line-height:1.5;color:#8f8092;margin-top:12px}
+@media(max-width:600px){.brand{left:14px;top:calc(env(safe-area-inset-top) + 13px)}.actions{right:12px;top:calc(env(safe-area-inset-top) + 10px)}.hint{font-size:9px;bottom:calc(env(safe-area-inset-bottom) + 12px);padding:9px 12px}}
+@media(prefers-reduced-motion:reduce){.hint:after{content:" · reduced motion"}}
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<div id="ui">
+ <div class="brand">NIGHT BLOOM<span>ASCII CHARACTER EXPERIMENT / 001</span></div>
+ <div class="actions"><button id="pause">ПАУЗА</button><button id="settings">НАСТРОЙКИ</button></div>
+ <div id="panel"><div class="paneltitle">ПАРАМЕТРЫ СЦЕНЫ</div>
+  <div class="control"><label for="density">Плотность символов</label><output id="densityOut">5.2</output></div><input id="density" type="range" min="3.5" max="8" step=".1" value="5.2">
+  <div class="control"><label for="glow">Свечение</label><output id="glowOut">70%</output></div><input id="glow" type="range" min="0" max="100" value="70">
+  <div class="control"><label for="motion">Чувствительность</label><output id="motionOut">75%</output></div><input id="motion" type="range" min="20" max="130" value="75">
+  <div class="note">Двигай мышью или пальцем по экрану. Персонаж следит за указателем и тянется к нему руками. На телефоне лучше использовать альбомную ориентацию для большего пространства.</div>
+ </div>
+ <div class="hint">ДВИГАЙ МЫШЬЮ ИЛИ КАСАЙСЯ ЭКРАНА</div>
+</div>
+<script>
+(()=>{'use strict';
+const canvas=document.getElementById('screen'),ctx=canvas.getContext('2d',{alpha:false});
+const art=document.createElement('canvas'),ac=art.getContext('2d',{alpha:true});
+let W=0,H=0,D=1,cols=0,rows=0,cell=5.2,paused=false,last=0,t=0;
+let pointer={x:.72,y:.38,tx:.72,ty:.38,active:false},settings={glow:.7,motion:.75};
+const glyphs='01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン#$%&*+=<>/{}[]:;!?░▒▓█';
+const rand=(x,y)=>{let n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n)};
+function resize(){
+ D=Math.min(devicePixelRatio||1,1.65);W=innerWidth;H=innerHeight;
+ canvas.width=Math.round(W*D);canvas.height=Math.round(H*D);
+ art.width=Math.round(W*D);art.height=Math.round(H*D);
+ cell=parseFloat(document.getElementById('density').value);
+ cols=Math.ceil(W/cell);rows=Math.ceil(H/cell);
+ ctx.setTransform(D,0,0,D,0,0);ac.setTransform(D,0,0,D,0,0);
+}
+addEventListener('resize',resize,{passive:true});resize();
+function path(c,pts,close=true){c.beginPath();c.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<pts.length;i++)c.lineTo(pts[i][0],pts[i][1]);if(close)c.closePath()}
+function stroke(c,points,width,color){c.beginPath();c.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)c.lineTo(points[i][0],points[i][1]);c.lineWidth=width;c.lineCap='round';c.lineJoin='round';c.strokeStyle=color;c.stroke()}
+function drawScene(time){
+ ac.clearRect(0,0,W,H);
+ const s=Math.min(H/850,W/650)*.94,cx=W*.5,cy=H*.53;
+ const px=(pointer.x*W-cx)/s,py=(pointer.y*H-cy)/s;
+ const sway=Math.sin(time*.0011)*7,breath=Math.sin(time*.002)*3;
+ ac.save();ac.translate(cx+sway*s*.15+Math.max(-1,Math.min(1,(pointer.x-.5)*2))*s*13,cy+breath*s*.12);ac.scale(s,s);
+ // ambient aura
+ let aura=ac.createRadialGradient(0,-70,30,0,-30,470);aura.addColorStop(0,'#a83d7050');aura.addColorStop(.55,'#54224b22');aura.addColorStop(1,'#100a1800');
+ ac.fillStyle=aura;ac.beginPath();ac.arc(0,-40,470,0,Math.PI*2);ac.fill();
+ // hair behind head
+ let hair=ac.createLinearGradient(-230,-370,220,370);hair.addColorStop(0,'#302038');hair.addColorStop(.4,'#100e1b');hair.addColorStop(.72,'#45213c');hair.addColorStop(1,'#100d19');
+ ac.fillStyle=hair;ac.beginPath();ac.moveTo(-145,-315);ac.bezierCurveTo(-270,-390,-295,-210,-260,10);ac.bezierCurveTo(-280,210,-220,350,-160,390);ac.lineTo(165,390);ac.bezierCurveTo(250,260,260,30,245,-160);ac.bezierCurveTo(260,-330,110,-390,-10,-355);ac.closePath();ac.fill();
+ // shoulders / torso
+ let cloth=ac.createLinearGradient(-220,100,230,450);cloth.addColorStop(0,'#252139');cloth.addColorStop(.5,'#111522');cloth.addColorStop(1,'#402039');
+ ac.fillStyle=cloth;ac.beginPath();ac.moveTo(-115,55);ac.quadraticCurveTo(-230,65,-250,190);ac.lineTo(-285,410);ac.quadraticCurveTo(0,470,285,410);ac.lineTo(245,190);ac.quadraticCurveTo(220,65,115,55);ac.closePath();ac.fill();
+ // collar and neck
+ ac.fillStyle='#e7a9a7';ac.beginPath();ac.moveTo(-63,10);ac.lineTo(-58,110);ac.quadraticCurveTo(0,155,58,110);ac.lineTo(63,10);ac.closePath();ac.fill();
+ ac.fillStyle='#f1c0b5';ac.beginPath();ac.moveTo(-72,85);ac.quadraticCurveTo(0,165,72,85);ac.lineTo(40,160);ac.lineTo(-40,160);ac.closePath();ac.fill();
+ // arms reach toward pointer, with smooth limited IK
+ const shoulderL={x:-185,y:145},shoulderR={x:185,y:145};
+ const reach=Math.min(1,Math.hypot(px,py-145)/420);
+ const targetX=Math.max(-390,Math.min(390,px*.88));
+ const targetY=Math.max(65,Math.min(365,py));
+ const leftTarget={x:targetX-25,y:targetY+12},rightTarget={x:targetX+25,y:targetY+12};
+ function arm(start,end,side){
+   const dx=end.x-start.x,dy=end.y-start.y;
+   const elbow={x:start.x+dx*.48+(side<0?-24:24),y:start.y+dy*.43-35};
+   const g=ac.createLinearGradient(start.x,start.y,end.x,end.y);g.addColorStop(0,'#d58f91');g.addColorStop(.45,'#f1b6ae');g.addColorStop(1,'#ffd0c0');
+   ac.beginPath();ac.moveTo(start.x,start.y);ac.quadraticCurveTo(elbow.x,elbow.y,end.x,end.y);ac.lineWidth=65;ac.lineCap='round';ac.strokeStyle='#161321';ac.stroke();
+   ac.beginPath();ac.moveTo(start.x,start.y);ac.quadraticCurveTo(elbow.x,elbow.y,end.x,end.y);ac.lineWidth=48;ac.lineCap='round';ac.strokeStyle=g;ac.stroke();
+   // sleeve cuff
+   ac.beginPath();ac.arc(start.x,start.y,34,0,Math.PI*2);ac.fillStyle='#252039';ac.fill();
+   // fingers curling around pointer when in range
+   ac.save();ac.translate(end.x,end.y);ac.rotate(Math.atan2(dy,dx));
+   ac.fillStyle='#f4bcb2';ac.beginPath();ac.ellipse(0,0,28,21,0,0,Math.PI*2);ac.fill();
+   for(let i=0;i<3;i++){ac.beginPath();ac.ellipse(13,(-13+i*13),18,5,-.35,0,Math.PI*2);ac.fill()}
+   ac.restore();
+ }
+ arm(shoulderL,leftTarget,-1);arm(shoulderR,rightTarget,1);
+ // head follows the pointer with a soft, damped tilt
+ const headTilt=Math.max(-.13,Math.min(.13,(px/420)*.13));
+ ac.save();ac.translate(0,-155);ac.rotate(headTilt);ac.translate(0,155);
+ // face
+ let skin=ac.createRadialGradient(-40,-185,15,0,-150,210);skin.addColorStop(0,'#ffe0cf');skin.addColorStop(.7,'#efb5ad');skin.addColorStop(1,'#bd777f');
+ ac.fillStyle=skin;ac.beginPath();ac.ellipse(0,-165,142,177,0,0,Math.PI*2);ac.fill();
+ // ears
+ ac.fillStyle='#e7a4a0';ac.beginPath();ac.ellipse(-140,-140,25,42,-.2,0,Math.PI*2);ac.ellipse(140,-140,25,42,.2,0,Math.PI*2);ac.fill();
+ // face blush
+ ac.fillStyle='#ed829a38';ac.beginPath();ac.ellipse(-83,-105,34,15,0,0,Math.PI*2);ac.ellipse(83,-105,34,15,0,0,Math.PI*2);ac.fill();
+ // eyes look direction
+ const lookX=Math.max(-18,Math.min(18,(px/400)*18))*settings.motion;
+ const lookY=Math.max(-9,Math.min(9,((py+165)/400)*9))*settings.motion;
+ for(const x of [-58,58]){
+   ac.fillStyle='#fff0e8';ac.beginPath();ac.ellipse(x,-164,39,48,0,0,Math.PI*2);ac.fill();
+   let eg=ac.createLinearGradient(0,-205,0,-115);eg.addColorStop(0,'#a43d68');eg.addColorStop(.5,'#40243e');eg.addColorStop(1,'#171627');
+   ac.fillStyle=eg;ac.beginPath();ac.ellipse(x+lookX*.45,-162+lookY*.35,25,37,0,0,Math.PI*2);ac.fill();
+   ac.fillStyle='#090b18';ac.beginPath();ac.ellipse(x+lookX*.55,-158+lookY*.4,13,25,0,0,Math.PI*2);ac.fill();
+   ac.fillStyle='#fff';ac.beginPath();ac.arc(x+lookX*.55-7,-177+lookY*.4,8,0,Math.PI*2);ac.fill();
+   ac.fillStyle='#fff9';ac.beginPath();ac.arc(x+lookX*.55+7,-145+lookY*.4,3,0,Math.PI*2);ac.fill();
+   stroke(ac,[[x-38,-194],[x-20,-208],[x,-210],[x+23,-202],[x+37,-188]],8,'#392039');
+   for(let k=0;k<4;k++)stroke(ac,[[x-27+k*16,-202],[x-35+k*16,-217]],2,'#302039');
+ }
+ // nose and mouth
+ stroke(ac,[[-2,-137],[0,-126],[5,-125]],3,'#b86f7c');ac.beginPath();ac.moveTo(-17,-83);ac.quadraticCurveTo(0,-72,17,-83);ac.strokeStyle='#a94f68';ac.lineWidth=4;ac.stroke();
+ // bangs and top hair
+ ac.fillStyle=hair;ac.beginPath();ac.moveTo(-150,-190);ac.bezierCurveTo(-190,-340,-125,-385,0,-375);ac.bezierCurveTo(145,-385,190,-310,151,-170);ac.bezierCurveTo(125,-240,95,-270,70,-300);ac.bezierCurveTo(42,-230,15,-225,-5,-295);ac.bezierCurveTo(-35,-220,-72,-220,-86,-288);ac.bezierCurveTo(-105,-235,-125,-220,-150,-190);ac.closePath();ac.fill();
+ // hair strands
+ for(let i=0;i<9;i++){let x=-125+i*31;stroke(ac,[[x,-315],[x+Math.sin(i)*15,-230],[x+Math.cos(i)*20,-180]],3,i%2?'#a65b87':'#70416d')}
+ // side locks
+ ac.beginPath();ac.moveTo(-143,-190);ac.bezierCurveTo(-190,-50,-175,125,-140,260);ac.bezierCurveTo(-95,170,-115,20,-110,-80);ac.closePath();ac.fill();
+ ac.beginPath();ac.moveTo(143,-190);ac.bezierCurveTo(190,-50,175,125,140,260);ac.bezierCurveTo(95,170,115,20,110,-80);ac.closePath();ac.fill();
+ // tiny hair ornament
+ ac.fillStyle='#f5b5d2';ac.beginPath();ac.arc(105,-300,13,0,Math.PI*2);ac.fill();ac.fillStyle='#fff';ac.beginPath();ac.arc(101,-304,4,0,Math.PI*2);ac.fill();
+ // chest ribbon
+ ac.fillStyle='#b84f83';path(ac,[[-35,170],[0,194],[35,170],[25,225],[0,210],[-25,225]]);ac.fill();
+ ac.restore();
+}
+function frame(now){
+ if(!paused){let dt=Math.min(40,now-(last||now));t+=dt;last=now;
+ pointer.x+=(pointer.tx-pointer.x)*.12;pointer.y+=(pointer.ty-pointer.y)*.12;
+ drawScene(t);
+ // background
+ ctx.setTransform(D,0,0,D,0,0);ctx.fillStyle='#08060c';ctx.fillRect(0,0,W,H);
+ let bg=ctx.createRadialGradient(W*.5,H*.48,0,W*.5,H*.48,Math.max(W,H)*.72);bg.addColorStop(0,'#21101f');bg.addColorStop(.5,'#100b17');bg.addColorStop(1,'#06050a');ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+ // drifting dust
+ for(let i=0;i<95;i++){let x=(rand(i,2)*W+Math.sin(t*.0002+i)*18)%W,y=(rand(i,5)*H+t*.008*(i%3+1))%H;ctx.fillStyle=`rgba(235,157,205,${.08+rand(i,9)*.22})`;ctx.fillRect(x,y,1,1)}
+ const pixels=ac.getImageData(0,0,art.width,art.height).data;
+ ctx.textAlign='center';ctx.textBaseline='middle';ctx.font=`${cell*1.12}px "Courier New",monospace`;
+ const glow=settings.glow;
+ for(let gy=0;gy<rows;gy++)for(let gx=0;gx<cols;gx++){
+   const x=Math.min(art.width-1,Math.floor((gx+.5)*cell*D)),y=Math.min(art.height-1,Math.floor((gy+.5)*cell*D)),idx=(y*art.width+x)*4;
+   const a=pixels[idx+3]/255;if(a<.055)continue;
+   const r=pixels[idx],g=pixels[idx+1],b=pixels[idx+2],lum=(r*.3+g*.59+b*.11)/255;
+   const n=rand(gx,gy),v=Math.min(glyphs.length-1,Math.floor((1-lum*.65+n*.24)*glyphs.length));
+   const char=glyphs[Math.max(0,v)];
+   let alpha=Math.min(1,a*(.5+lum*.8));
+   const rr=Math.min(255,r+35),gg=Math.min(255,g+18),bb=Math.min(255,b+40);
+   ctx.fillStyle=`rgba(${rr|0},${gg|0},${bb|0},${alpha})`;
+   if(glow>.02){ctx.shadowColor=`rgba(238,115,185,${glow*.24})`;ctx.shadowBlur=glow*7}
+   ctx.fillText(char,(gx+.5)*cell,(gy+.5)*cell);
+ }
+ ctx.shadowBlur=0;
+ // pointer halo / held ring
+ const tx=pointer.x*W,ty=pointer.y*H,dist=Math.hypot((pointer.x-.5)*W,(pointer.y-.53)*H);
+ ctx.beginPath();ctx.arc(tx,ty,dist<Math.min(W,H)*.43?18:11,0,Math.PI*2);ctx.strokeStyle='#ffd2e8cc';ctx.lineWidth=1.3;ctx.shadowColor='#ff8fc9';ctx.shadowBlur=16;ctx.stroke();ctx.shadowBlur=0;
+ ctx.beginPath();ctx.arc(tx,ty,3,0,Math.PI*2);ctx.fillStyle='#fff0f8';ctx.fill();
+ }
+ requestAnimationFrame(frame);
+}
+function setPointer(e){const r=canvas.getBoundingClientRect();pointer.tx=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));pointer.ty=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));pointer.active=true}
+canvas.addEventListener('pointermove',setPointer,{passive:true});canvas.addEventListener('pointerdown',e=>{setPointer(e);canvas.setPointerCapture?.(e.pointerId)},{passive:true});
+document.getElementById('pause').onclick=()=>{paused=!paused;document.getElementById('pause').textContent=paused?'ПРОДОЛЖИТЬ':'ПАУЗА';if(!paused){last=0;requestAnimationFrame(frame)}};
+document.getElementById('settings').onclick=()=>document.getElementById('panel').classList.toggle('open');
+for(const id of ['density','glow','motion'])document.getElementById(id).addEventListener('input',e=>{
+ const v=+e.target.value;document.getElementById(id+'Out').textContent=id==='density'?v.toFixed(1):v+'%';
+ if(id==='density'){cell=v;cols=Math.ceil(W/cell);rows=Math.ceil(H/cell)}
+ if(id==='glow')settings.glow=v/100;if(id==='motion')settings.motion=v/100;
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)last=0});
+requestAnimationFrame(frame);
+})();
+</script>
+</body></html>
